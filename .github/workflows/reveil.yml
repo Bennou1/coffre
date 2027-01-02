@@ -1,0 +1,48 @@
+# Site « coffre » : réveille le serveur privé (Bennou1/pea-tracker) quand l'app du téléphone le demande
+# (ticket « modif » chiffré ou « rafraichir » créé par ton compte), sans dépendre du Mac ni des horaires GitHub.
+# Aucune donnée ici : il pousse juste un commit vide sur la branche « reveil » du dépôt privé.
+name: Réveil
+
+on:
+  issues:
+    types: [opened]
+  schedule:
+    - cron: "5 7 * * *"
+    - cron: "35 11 * * *"
+    - cron: "5 16 * * *"
+    - cron: "35 20 * * *"
+
+permissions: {}
+
+concurrency:
+  group: reveil
+  cancel-in-progress: false
+
+jobs:
+  reveil:
+    if: github.event_name == 'schedule' || (github.event.issue.user.login == github.repository_owner && (github.event.issue.title == 'modif' || github.event.issue.title == 'rafraichir'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Réveiller le serveur
+        env:
+          REVEIL_CLE: ${{ secrets.REVEIL_CLE }}
+        run: |
+          [ -n "$REVEIL_CLE" ] || { echo "Pas encore configuré."; exit 0; }
+          install -m 600 /dev/null "$RUNNER_TEMP/cle"
+          printf '%s\n' "$REVEIL_CLE" > "$RUNNER_TEMP/cle"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/cle -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone -q --depth 1 --branch main git@github.com:Bennou1/pea-tracker.git "$RUNNER_TEMP/d"
+          cd "$RUNNER_TEMP/d"
+          git -c user.name="Réveil" -c user.email="actions@users.noreply.github.com" commit -q --allow-empty -m "Réveil"
+          git push -q --force origin HEAD:reveil
+          cd / && rm -rf "$RUNNER_TEMP/d" "$RUNNER_TEMP/cle"
+          echo "Serveur réveillé."
+      - name: Fermer la demande de rafraîchissement
+        if: github.event_name == 'issues' && github.event.issue.title == 'rafraichir'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.event.issue.number }}
+        run: gh issue close "$N" -R "$GITHUB_REPOSITORY" > /dev/null
